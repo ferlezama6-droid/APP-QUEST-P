@@ -27,6 +27,16 @@ jobs:
       - name: Instalar dependencias (Capacitor)
         run: npm install
 
+      # La versión se cambia SOLO en android/app/build.gradle (versionName).
+      # Aquí se lee y se pone en la app y en el nombre del APK.
+      - name: Leer la versión
+        id: ver
+        run: |
+          V=$(grep -m1 'versionName' android/app/build.gradle | sed -E 's/.*"(.*)".*/\1/')
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          sed -i "s/__APP_VERSION__/$V/g" www/index.html
+          echo "Versión: $V"
+
       - name: Sincronizar el proyecto Android
         run: npx cap sync android
 
@@ -40,5 +50,5 @@ jobs:
       - name: Subir el APK generado
         uses: actions/upload-artifact@v4
         with:
-          name: quest-log-apk
+          name: quest-log-v${{ steps.ver.outputs.version }}
           path: android/app/build/outputs/apk/debug/app-debug.apk

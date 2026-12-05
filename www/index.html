@@ -1241,6 +1241,8 @@
       <button class="reset-btn" id="reset-btn" style="width:100%; border-color: var(--danger); color: var(--danger);">Borrar todos los datos</button>
     </div>
 
+    <div class="ssub" id="app-version" style="text-align:center; margin-top:12px;"></div>
+
     <div class="modal-actions">
       <div class="modal-btn save" id="settings-close" style="flex:1;">Cerrar</div>
     </div>
@@ -1487,6 +1489,8 @@
 /* ============================================================
    DATA MODEL
    ============================================================ */
+// Lo rellena GitHub Actions con el versionName de android/app/build.gradle.
+const APP_VERSION = "__APP_VERSION__";
 const DEFAULT_COURSES = [
   { id: "lab-control-accesos", name: "Laboratorio de control de accesos", color: "#4FA8FF" },
   { id: "teoria-info-aplicada", name: "Teoría de la información aplicada", color: "#9B8CFF" },
@@ -3981,6 +3985,7 @@ function renderSettings(){
   });
 }
 
+document.getElementById("app-version").textContent = "Quest Log v" + (APP_VERSION.startsWith("__") ? "dev" : APP_VERSION);
 document.getElementById("settings-btn").addEventListener("click", () => { renderSettings(); document.getElementById("settings-modal").classList.add("show"); });
 document.getElementById("settings-close").addEventListener("click", () => document.getElementById("settings-modal").classList.remove("show"));
 document.getElementById("settings-modal").addEventListener("click", (e) => { if (e.target.id === "settings-modal") e.currentTarget.classList.remove("show"); });
