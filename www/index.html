@@ -782,6 +782,7 @@
       <div class="stat"><span class="num" id="m-done">0</span><span class="lbl">Hechas</span></div>
     </div>
     <div id="courses"></div>
+    <div class="section-add-btn" id="add-course-btn">＋ Agregar materia</div>
   </div>
 
   <!-- ================= PERSONAL ================= -->
@@ -1014,6 +1015,12 @@
   <div class="modal-sheet">
     <div class="modal-title" id="cm-title">Editar materia</div>
 
+    <div class="field-label">Nombre de la materia</div>
+    <input type="text" class="modal-input" id="cm-name" placeholder="Ej. Cálculo diferencial" maxlength="80" />
+
+    <div class="field-label">Color</div>
+    <div class="theme-swatches" id="cm-colors"></div>
+
     <div class="field-label">Modalidad</div>
     <div class="seg" id="cm-modality">
       <div class="seg-opt" data-val="linea">💻 En línea</div>
@@ -1043,6 +1050,7 @@
     </div>
 
     <div class="modal-actions">
+      <div class="modal-btn danger" id="cm-delete">🗑️ Borrar</div>
       <div class="modal-btn cancel" id="cm-cancel">Cancelar</div>
       <div class="modal-btn save" id="cm-save">Guardar</div>
     </div>
@@ -1360,7 +1368,7 @@
 /* ============================================================
    DATA MODEL
    ============================================================ */
-const COURSES = [
+const DEFAULT_COURSES = [
   { id: "lab-control-accesos", name: "Laboratorio de control de accesos", color: "#4FA8FF" },
   { id: "teoria-info-aplicada", name: "Teoría de la información aplicada", color: "#9B8CFF" },
   { id: "deteccion-amenazas", name: "Reconocimiento y detección de amenazas", color: "#4FD1C5" },
@@ -1371,6 +1379,35 @@ const COURSES = [
   { id: "arq-seguridad", name: "Diseño de arquitecturas de seguridad informática", color: "#E8D06B" },
   { id: "operacion-seguridad", name: "Operación de la seguridad", color: "#7FB0E8" },
 ];
+// La lista real de materias vive en data.courseList (se puede editar desde la app).
+// COURSES siempre apunta a esa lista; DEFAULT_COURSES solo se usa la primera vez.
+let COURSES = DEFAULT_COURSES.map(c => ({ ...c }));
+const COURSE_COLORS = ["#4FA8FF","#9B8CFF","#4FD1C5","#F2A65A","#D18FE0","#F27CA6","#6FCF97","#E8D06B","#7FB0E8","#FF6B6B","#FFC24B","#34D6C4"];
+
+// Arma courses / courseInfo / courseStats según la lista de materias de d.
+// Conserva lo que ya exista y quita lo de materias borradas.
+function applyCourseList(d){
+  let list = Array.isArray(d.courseList) ? d.courseList.filter(c => c && c.id && c.name) : null;
+  if (!list) list = DEFAULT_COURSES.map(c => ({ ...c }));
+  const oc = d.courses || {}, oi = d.courseInfo || {}, os = d.courseStats || {};
+  const courses = {}, courseInfo = {}, courseStats = {};
+  list.forEach(c => {
+    if (!c.color) c.color = COURSE_COLORS[0];
+    courses[c.id] = Array.isArray(oc[c.id]) ? oc[c.id] : [];
+    // se reusa el mismo objeto si ya existe (solo se rellenan campos faltantes)
+    courseInfo[c.id] = Object.assign(oi[c.id] && typeof oi[c.id] === "object" ? oi[c.id] : {}, Object.assign({ modality: "", aula: "", grupo: "", time: "", days: [] }, oi[c.id] || {}));
+    courseStats[c.id] = Object.assign(os[c.id] && typeof os[c.id] === "object" ? os[c.id] : {}, Object.assign({ completed: 0, lastActive: "", streak: 0, streakMax: 0 }, os[c.id] || {}));
+  });
+  d.courseList = list; d.courses = courses; d.courseInfo = courseInfo; d.courseStats = courseStats;
+  return d;
+}
+function syncCourses(){
+  applyCourseList(data);
+  COURSES = data.courseList;
+}
+function escHtml(str){
+  return String(str).replace(/[&<>"']/g, ch => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[ch]));
+}
 
 const STORAGE_KEY = "quest_log_v3";
 const XP_PENALTY = 5;
@@ -1473,9 +1510,9 @@ const ACHIEVEMENTS = [
 
   // --- Por materia ---
   { id: "double_course_day", emoji: "📖", title: "Doble materia al día", desc: "2 materias sin pendientes el mismo día", cond: s => s.doubleCourseDay, sticky: true },
-  { id: "all_courses_cleared", emoji: "🏛️", title: "Todas al día", desc: "Las 9 materias sin pendientes a la vez", cond: s => s.allCoursesClearedOnce, sticky: true },
+  { id: "all_courses_cleared", emoji: "🏛️", title: "Todas al día", desc: "Todas tus materias sin pendientes a la vez", cond: s => s.allCoursesClearedOnce, sticky: true },
   { id: "course_streak_7", emoji: "🔥", title: "Racha de materia", desc: "7 días seguidos activo en una misma materia", cond: s => s.courseStreakMax >= 7, sticky: true },
-  { id: "all_courses_5", emoji: "🌈", title: "Todoterreno", desc: "5+ tareas completadas en cada una de las 9 materias", cond: s => s.allCourses5, sticky: true },
+  { id: "all_courses_5", emoji: "🌈", title: "Todoterreno", desc: "5+ tareas completadas en cada una de tus materias", cond: s => s.allCourses5, sticky: true },
   { id: "course_20", emoji: "🔐", title: "Especialista", desc: "20 tareas en tu materia más activa", cond: s => s.courseMax20, sticky: true },
   { id: "balanced_2weeks", emoji: "⚖️", title: "Balanceado", desc: "Ninguna materia sin actividad en 2 semanas", cond: s => s.balanced2Weeks, sticky: true },
 
@@ -1542,14 +1579,15 @@ function courseMetaText(info){
 function defaultData(){
   const courses = {};
   const courseInfo = {};
-  COURSES.forEach(c => {
+  const courseList = DEFAULT_COURSES.map(c => ({ ...c }));
+  courseList.forEach(c => {
     courses[c.id] = [];
     courseInfo[c.id] = { modality: "", aula: "", grupo: "", time: "", days: [] };
   });
   const courseStats = {};
-  COURSES.forEach(c => { courseStats[c.id] = { completed: 0, lastActive: "", streak: 0, streakMax: 0 }; });
+  courseList.forEach(c => { courseStats[c.id] = { completed: 0, lastActive: "", streak: 0, streakMax: 0 }; });
   return {
-    courses, courseInfo, personal: [], events: [],
+    courseList, courses, courseInfo, personal: [], events: [],
     xp: 0,
     streak: { count: 0, lastDate: "", best: 0 },
     combo: { count: 0, lastDate: "", max: 0 },
@@ -1619,18 +1657,15 @@ function loadData(){
       const base = defaultData();
       const defaultFinance = base.finance;
       const merged = Object.assign(base, parsed);
-      merged.courses = Object.assign(base.courses, parsed.courses || {});
-      merged.courseInfo = base.courseInfo;
-      Object.keys(merged.courseInfo).forEach(id => {
-        if (parsed.courseInfo && parsed.courseInfo[id]) Object.assign(merged.courseInfo[id], parsed.courseInfo[id]);
-      });
+      // Respaldos viejos no traen courseList: se usan las materias de siempre.
+      merged.courseList = Array.isArray(parsed.courseList) ? parsed.courseList : base.courseList;
+      merged.courses = parsed.courses || {};
+      merged.courseInfo = parsed.courseInfo || {};
+      merged.courseStats = parsed.courseStats || {};
+      applyCourseList(merged);
       merged.streak = Object.assign(base.streak, parsed.streak || {});
       merged.combo = Object.assign(base.combo, parsed.combo || {});
       merged.stats = Object.assign(base.stats, parsed.stats || {});
-      merged.courseStats = base.courseStats;
-      Object.keys(merged.courseStats).forEach(id => {
-        if (parsed.courseStats && parsed.courseStats[id]) Object.assign(merged.courseStats[id], parsed.courseStats[id]);
-      });
       merged.dailyQuest = Object.assign(base.dailyQuest, parsed.dailyQuest || {});
       merged.weeklyQuest = Object.assign(base.weeklyQuest, parsed.weeklyQuest || {});
       merged.achievements = parsed.achievements || {};
@@ -1772,6 +1807,7 @@ async function scheduleAllNotifications(){
 }
 
 function saveData(){
+  syncCourses();
   try{
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   }catch(e){
@@ -1796,6 +1832,7 @@ function saveData(){
 }
 
 let data = loadData();
+syncCourses();
 const openState = {};
 const subtaskOpenState = {};
 let editingTaskRef = null;
@@ -2786,10 +2823,35 @@ function updateCourseModalFields(){
   document.getElementById("cm-presencial-fields").style.display = val === "presencial" ? "block" : "none";
 }
 
+let cmColorDraft = COURSE_COLORS[0];
+function renderCourseColors(){
+  const wrap = document.getElementById("cm-colors");
+  wrap.innerHTML = "";
+  COURSE_COLORS.forEach(col => {
+    const sw = document.createElement("div");
+    sw.className = "theme-swatch" + (col === cmColorDraft ? " selected" : "");
+    sw.style.background = col;
+    sw.addEventListener("click", () => { cmColorDraft = col; renderCourseColors(); });
+    wrap.appendChild(sw);
+  });
+}
+
+// course = null → crear materia nueva
 function openCourseModal(course){
   editingCourseRef = course;
-  const info = data.courseInfo[course.id] || { modality: "", aula: "", grupo: "", time: "", days: [] };
-  document.getElementById("cm-title").textContent = course.name;
+  const isNew = !course;
+  if (isNew){
+    // color que todavía no se use, si hay
+    const used = COURSES.map(c => c.color);
+    cmColorDraft = COURSE_COLORS.find(col => !used.includes(col)) || COURSE_COLORS[COURSES.length % COURSE_COLORS.length];
+  } else {
+    cmColorDraft = course.color;
+  }
+  renderCourseColors();
+  document.getElementById("cm-name").value = isNew ? "" : course.name;
+  document.getElementById("cm-delete").style.display = isNew ? "none" : "";
+  const info = (!isNew && data.courseInfo[course.id]) || { modality: "", aula: "", grupo: "", time: "", days: [] };
+  document.getElementById("cm-title").textContent = isNew ? "Nueva materia" : "Editar materia";
   setSeg("cm-modality", info.modality || "");
   document.getElementById("cm-aula").value = info.aula || "";
   document.getElementById("cm-grupo").value = info.grupo || "";
@@ -2821,7 +2883,17 @@ document.getElementById("cm-cancel").addEventListener("click", closeCourseModal)
 document.getElementById("course-modal").addEventListener("click", (e) => { if (e.target.id === "course-modal") closeCourseModal(); });
 
 document.getElementById("cm-save").addEventListener("click", () => {
-  if (!editingCourseRef) return;
+  const name = document.getElementById("cm-name").value.trim();
+  if (!name){ alert("Escribe el nombre de la materia."); return; }
+  let course = editingCourseRef;
+  if (!course){
+    course = { id: "c-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, color: cmColorDraft };
+    data.courseList.push(course);
+    applyCourseList(data);
+  }
+  course.name = name;
+  course.color = cmColorDraft;
+  editingCourseRef = course;
   const modalityEl = document.querySelector("#cm-modality .seg-opt.active");
   const modality = modalityEl ? modalityEl.dataset.val : "";
   const aula = modality === "presencial" ? document.getElementById("cm-aula").value.trim() : "";
@@ -2831,8 +2903,26 @@ document.getElementById("cm-save").addEventListener("click", () => {
   data.courseInfo[editingCourseRef.id] = { modality, aula, grupo, time, days };
   saveData();
   closeCourseModal();
-  renderCourses();
+  renderAll();
 });
+
+document.getElementById("cm-delete").addEventListener("click", () => {
+  const course = editingCourseRef;
+  if (!course) return;
+  const n = (data.courses[course.id] || []).length;
+  const msg = `¿Borrar la materia "${course.name}"?` + (n ? ` También se borrarán sus ${n} tarea(s).` : "") + " Tu XP y logros no se pierden.";
+  if (!confirm(msg)) return;
+  data.courseList = data.courseList.filter(c => c.id !== course.id);
+  delete data.courses[course.id];
+  delete data.courseInfo[course.id];
+  delete data.courseStats[course.id];
+  delete openState[course.id];
+  saveData();
+  closeCourseModal();
+  renderAll();
+});
+
+document.getElementById("add-course-btn").addEventListener("click", () => openCourseModal(null));
 
 /* ============================================================
    Generic task item builder (materias & personal share this)
@@ -3072,6 +3162,9 @@ function renderCourses(){
   container.innerHTML = "";
   let total = 0, done = 0, missedCount = 0;
 
+  if (!COURSES.length){
+    container.innerHTML = `<div class="empty-note">No tienes materias. Usa “＋ Agregar materia” para empezar tu semestre.</div>`;
+  }
   COURSES.forEach(course => {
     const tasks = data.courses[course.id] || [];
     total += tasks.length;
@@ -3090,7 +3183,7 @@ function renderCourses(){
     head.innerHTML = `
       <div class="course-head-row">
         <span class="dot" style="background:${course.color}"></span>
-        <span class="name">${course.name}${course.tbd ? '<span class="tbd-tag">Hora TBD</span>' : ''}</span>
+        <span class="name">${escHtml(course.name)}${course.tbd ? '<span class="tbd-tag">Hora TBD</span>' : ''}</span>
         <span class="count">${pending} pend.</span>
         <div class="course-edit-btn" title="Editar materia">✏️</div>
         <span class="chevron">&#9656;</span>
@@ -3676,14 +3769,14 @@ document.getElementById("import-file").addEventListener("change", (e) => {
         const base = defaultData();
         const defaultFinance = base.finance;
         data = Object.assign(base, parsed);
-        data.courses = Object.assign(base.courses, parsed.courses || {});
+        data.courseList = Array.isArray(parsed.courseList) ? parsed.courseList : base.courseList;
+        data.courses = parsed.courses || {};
+        data.courseInfo = parsed.courseInfo || {};
+        data.courseStats = parsed.courseStats || {};
+        applyCourseList(data);
         data.streak = Object.assign(base.streak, parsed.streak || {});
         data.combo = Object.assign(base.combo, parsed.combo || {});
         data.stats = Object.assign(base.stats, parsed.stats || {});
-        data.courseStats = base.courseStats;
-        Object.keys(data.courseStats).forEach(id => {
-          if (parsed.courseStats && parsed.courseStats[id]) Object.assign(data.courseStats[id], parsed.courseStats[id]);
-        });
         data.dailyQuest = Object.assign(base.dailyQuest, parsed.dailyQuest || {});
         data.weeklyQuest = Object.assign(base.weeklyQuest, parsed.weeklyQuest || {});
         data.achievements = parsed.achievements || {};
@@ -4100,7 +4193,10 @@ function checkReminders(){
    ============================================================ */
 document.getElementById("reset-btn").addEventListener("click", () => {
   if (confirm("¿Borrar TODAS las tareas, eventos y tu progreso (nivel/XP/logros)? Esta acción no se puede deshacer.")){
+    const keepCourses = COURSES.map(c => ({ ...c }));
     data = defaultData();
+    data.courseList = keepCourses;
+    applyCourseList(data);
     saveData();
     renderAll();
   }
@@ -4799,6 +4895,7 @@ document.getElementById("tx-save").addEventListener("click", () => {
 });
 
 function renderAll(){
+  syncCourses();
   checkAllOverdue();
   renderHud();
   renderCourses();
