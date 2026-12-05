@@ -415,6 +415,24 @@
     font-weight: 700; font-size:calc(12.5px * var(--font-scale, 1)); border-radius: 12px; padding: 11px; margin-bottom: 14px; cursor: pointer;
   }
 
+  /* ---------- Semestres anteriores / clases de hoy ---------- */
+  .sem-card{ background: var(--panel); border: 1px solid var(--grid-line); border-radius: 14px; margin-bottom: 10px; overflow:hidden; }
+  .sem-head{ display:flex; align-items:center; gap:10px; padding: 12px 14px; cursor:pointer; }
+  .sem-head .sem-name{ flex:1; font-weight:800; }
+  .sem-head .sem-sub{ font-size:calc(11px * var(--font-scale, 1)); color: var(--muted); }
+  .sem-body{ display:none; padding: 0 14px 12px; }
+  .sem-card.open .sem-body{ display:block; }
+  .sem-course{ border-top: 1px dashed var(--grid-line); padding: 8px 0; }
+  .sem-course-name{ display:flex; align-items:center; gap:8px; font-weight:700; font-size:calc(12.5px * var(--font-scale, 1)); }
+  .sem-task{ font-size:calc(11.5px * var(--font-scale, 1)); color: var(--muted); padding: 2px 0 2px 16px; }
+  .sem-del{ font-size:calc(11px * var(--font-scale, 1)); color: var(--danger); cursor:pointer; text-align:right; padding-top:8px; }
+  .class-row{ display:flex; align-items:center; gap:10px; background: var(--panel); border: 1px solid var(--grid-line); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
+  .class-row.past{ opacity:.5; }
+  .class-row .dot{ width:10px; height:10px; border-radius:50%; flex-shrink:0; }
+  .class-row .cname{ flex:1; font-weight:700; font-size:calc(13px * var(--font-scale, 1)); }
+  .class-row .cplace{ display:block; font-weight:400; font-size:calc(11px * var(--font-scale, 1)); color: var(--muted); }
+  .class-row .ctime{ font-weight:800; font-size:calc(12.5px * var(--font-scale, 1)); color: var(--accent); }
+
   /* ---------- Course / list cards ---------- */
   .course{ background: var(--panel); border: 1px solid var(--grid-line); border-radius: 14px; margin-bottom: 12px; overflow: hidden; }
   .course-head{ display:flex; flex-direction:column; gap:6px; padding: 13px 14px; cursor: pointer; user-select: none; }
@@ -828,6 +846,7 @@
       <div class="seg-opt active" data-val="today">Hoy</div>
       <div class="seg-opt" data-val="week">Esta semana</div>
     </div>
+    <div id="hoy-classes"></div>
     <div id="hoy-list"></div>
   </div>
 
@@ -840,6 +859,8 @@
     </div>
     <div id="courses"></div>
     <div class="section-add-btn" id="add-course-btn">＋ Agregar materia</div>
+    <div class="section-add-btn" id="new-semester-btn">🎓 Nuevo semestre</div>
+    <div id="semester-history"></div>
   </div>
 
   <!-- ================= PERSONAL ================= -->
@@ -1192,6 +1213,10 @@
     <div class="settings-item">
       <div><div class="slabel">🔔 Recordatorios</div><div class="ssub">Avisa antes de vencer (app abierta)</div></div>
       <div class="switch" id="set-notify"></div>
+    </div>
+    <div class="settings-item">
+      <div><div class="slabel">🎒 Aviso de clases</div><div class="ssub">Notificación 10 min antes de cada clase</div></div>
+      <div class="switch" id="set-class-notif"></div>
     </div>
     <div class="settings-item">
       <div><div class="slabel">☀️ Modo claro</div><div class="ssub">Para usar la app de día</div></div>
@@ -1689,8 +1714,8 @@ function courseMetaText(info){
   if (info.modality === "linea") parts.push('<span class="cm-tag">💻 En línea</span>');
   else if (info.modality === "presencial") parts.push('<span class="cm-tag">🏫 Presencial</span>');
   if (info.modality === "presencial"){
-    if (info.aula) parts.push(`<span class="cm-tag">Aula ${info.aula}</span>`);
-    if (info.grupo) parts.push(`<span class="cm-tag">Grupo ${info.grupo}</span>`);
+    if (info.aula) parts.push(`<span class="cm-tag">Aula ${escHtml(info.aula)}</span>`);
+    if (info.grupo) parts.push(`<span class="cm-tag">Grupo ${escHtml(info.grupo)}</span>`);
   }
   if (info.days && info.days.length){
     parts.push(`<span class="cm-tag">${[...info.days].sort().map(d => DAY_LETTERS[d]).join("")}</span>`);
@@ -1711,6 +1736,7 @@ function defaultData(){
   courseList.forEach(c => { courseStats[c.id] = { completed: 0, lastActive: "", streak: 0, streakMax: 0 }; });
   return {
     courseList, courses, courseInfo, personal: [], events: [],
+    semesters: [], classReminders: true,
     xp: 0,
     streak: { count: 0, lastDate: "", best: 0 },
     combo: { count: 0, lastDate: "", max: 0 },
@@ -1793,6 +1819,7 @@ function loadData(){
       merged.weeklyQuest = Object.assign(base.weeklyQuest, parsed.weeklyQuest || {});
       merged.achievements = parsed.achievements || {};
       merged.history = parsed.history || [];
+      merged.semesters = Array.isArray(parsed.semesters) ? parsed.semesters : [];
       merged.finance = Object.assign(defaultFinance, parsed.finance || {});
       if (!Array.isArray(merged.finance.incomeCategories) || !merged.finance.incomeCategories.length){
         merged.finance.incomeCategories = defaultData().finance.incomeCategories;
@@ -1957,6 +1984,25 @@ async function scheduleAllNotifications(){
     const when = new Date(`${ev.date}T${ev.time}:00`);
     addPair("event-" + ev.id, "📅 " + ev.title, (ev.location || "Evento") + " · " + ev.time, when);
   });
+
+  // Aviso de clases: 10 min antes de cada clase, para los próximos 7 días.
+  if (data.classReminders !== false){
+    for (let i = 0; i < 7; i++){
+      const day = new Date(now); day.setHours(0,0,0,0); day.setDate(day.getDate() + i);
+      classesForDay(day).forEach(({ course, info }) => {
+        const when = new Date(`${dateStr(day)}T${info.time}:00`);
+        const leadWhen = new Date(when.getTime() - 10 * 60000);
+        if (isNaN(leadWhen.getTime()) || leadWhen <= now) return;
+        toSchedule.push({
+          id: notifIdFor("class-" + course.id + "-" + dateStr(day)),
+          title: "🎒 " + course.name,
+          body: "Clase a las " + info.time + (info.aula ? " · Aula " + info.aula : "") + (info.modality === "linea" ? " · En línea" : ""),
+          schedule: { at: leadWhen },
+          channelId: NOTIF_CHANNEL_ID
+        });
+      });
+    }
+  }
 
   if (!toSchedule.length) return;
   try{ await LocalNotifications.schedule({ notifications: toSchedule }); }catch(e){}
@@ -2957,7 +3003,7 @@ function renderSubtaskDraft(){
   tmSubtasksDraft.forEach((s, idx) => {
     const row = document.createElement("div");
     row.className = "subtask-edit-row";
-    row.innerHTML = `<input type="text" value="${s.text.replace(/"/g,'&quot;')}" placeholder="Subtarea..." /><span class="rm">&times;</span>`;
+    row.innerHTML = `<input type="text" value="${escHtml(s.text)}" placeholder="Subtarea..." /><span class="rm">&times;</span>`;
     row.querySelector("input").addEventListener("input", (e) => { tmSubtasksDraft[idx].text = e.target.value; });
     row.querySelector(".rm").addEventListener("click", () => { tmSubtasksDraft.splice(idx,1); renderSubtaskDraft(); });
     wrap.appendChild(row);
@@ -3188,6 +3234,92 @@ document.getElementById("cm-delete").addEventListener("click", () => {
 document.getElementById("add-course-btn").addEventListener("click", () => openCourseModal(null));
 
 /* ============================================================
+   NUEVO SEMESTRE: guarda las materias y tareas actuales en el
+   historial y deja la lista vacía para el semestre que empieza.
+   ============================================================ */
+function suggestSemesterName(){
+  const d = new Date(), m = d.getMonth(), y = d.getFullYear();
+  if (m >= 7) return `Ago-Dic ${y}`;      // agosto a diciembre
+  if (m === 0) return `Ago-Dic ${y - 1}`; // enero: todavía es el que acaba de terminar
+  return `Ene-Jun ${y}`;
+}
+
+document.getElementById("new-semester-btn").addEventListener("click", () => {
+  if (!COURSES.length){ alert("No tienes materias que guardar. Agrega las de tu nuevo semestre con “＋ Agregar materia”."); return; }
+  const name = prompt("¿Cómo se llama el semestre que TERMINA? (se guardará en tu historial)", suggestSemesterName());
+  if (name === null) return;
+  const semName = name.trim() || suggestSemesterName();
+  const pend = COURSES.reduce((n, c) => n + (data.courses[c.id] || []).filter(t => !t.done && !t.missed).length, 0);
+  const msg = `Se guardarán tus ${COURSES.length} materias y sus tareas en "Semestres anteriores" y la lista quedará vacía para tu nuevo semestre.`
+    + (pend ? `\n\nOjo: tienes ${pend} tarea(s) pendiente(s); también se guardan y ya no te avisarán.` : "")
+    + "\n\nTu XP, nivel y logros no cambian. ¿Continuar?";
+  if (!confirm(msg)) return;
+  const snapshot = JSON.parse(JSON.stringify({
+    courses: COURSES.map(c => ({
+      id: c.id, name: c.name, color: c.color,
+      info: data.courseInfo[c.id] || {},
+      stats: data.courseStats[c.id] || {},
+      tasks: data.courses[c.id] || []
+    }))
+  }));
+  if (!Array.isArray(data.semesters)) data.semesters = [];
+  data.semesters.unshift({ id: "sem-" + Date.now().toString(36), name: semName, archivedAt: todayStr(), courses: snapshot.courses });
+  data.courseList = [];
+  Object.keys(openState).forEach(k => delete openState[k]);
+  saveData();
+  renderAll();
+  showReminderBanner(`Semestre "${semName}" guardado. ¡Agrega tus materias nuevas!`);
+});
+
+const semOpenState = {};
+function renderSemesterHistory(){
+  const wrap = document.getElementById("semester-history");
+  wrap.innerHTML = "";
+  const sems = Array.isArray(data.semesters) ? data.semesters : [];
+  if (!sems.length) return;
+  const h = document.createElement("div");
+  h.className = "hoy-group-title"; h.textContent = "Semestres anteriores";
+  wrap.appendChild(h);
+  sems.forEach(sem => {
+    const allTasks = sem.courses.flatMap(c => c.tasks || []);
+    const doneN = allTasks.filter(t => t.done).length;
+    const card = document.createElement("div");
+    card.className = "sem-card" + (semOpenState[sem.id] ? " open" : "");
+    const head = document.createElement("div");
+    head.className = "sem-head";
+    head.innerHTML = `<span>🎓</span><div class="sem-name">${escHtml(sem.name)}<div class="sem-sub">${sem.courses.length} materias · ${doneN}/${allTasks.length} tareas hechas</div></div><span class="chevron">${semOpenState[sem.id] ? "▾" : "▸"}</span>`;
+    head.addEventListener("click", () => { semOpenState[sem.id] = !semOpenState[sem.id]; renderSemesterHistory(); });
+    card.appendChild(head);
+    const body = document.createElement("div");
+    body.className = "sem-body";
+    sem.courses.forEach(c => {
+      const tasks = c.tasks || [];
+      const cDiv = document.createElement("div");
+      cDiv.className = "sem-course";
+      cDiv.innerHTML = `<div class="sem-course-name"><span class="dot" style="background:${c.color}"></span>${escHtml(c.name)} <span class="sem-sub">· ${tasks.filter(t => t.done).length}/${tasks.length}</span></div>`;
+      tasks.forEach(t => {
+        const tDiv = document.createElement("div");
+        tDiv.className = "sem-task";
+        tDiv.textContent = (t.done ? "✅ " : t.missed ? "❌ " : "⬜ ") + t.text;
+        cDiv.appendChild(tDiv);
+      });
+      body.appendChild(cDiv);
+    });
+    const del = document.createElement("div");
+    del.className = "sem-del";
+    del.textContent = "🗑️ Borrar este semestre del historial";
+    del.addEventListener("click", () => {
+      if (!confirm(`¿Borrar "${sem.name}" del historial? No se puede deshacer.`)) return;
+      data.semesters = data.semesters.filter(x => x.id !== sem.id);
+      saveData(); renderSemesterHistory();
+    });
+    body.appendChild(del);
+    card.appendChild(body);
+    wrap.appendChild(card);
+  });
+}
+
+/* ============================================================
    Generic task item builder (materias & personal share this)
    ============================================================ */
 function buildTaskItem(task, onChange, courseCtx, showSubjectTag){
@@ -3372,7 +3504,7 @@ function buildTaskItem(task, onChange, courseCtx, showSubjectTag){
     task.subtasks.forEach(st => {
       const sRow = document.createElement("div");
       sRow.className = "subtask-item" + (st.done ? " done" : "");
-      sRow.innerHTML = `<div class="sc">&#10003;</div><span class="st-text">${st.text}</span>`;
+      sRow.innerHTML = `<div class="sc">&#10003;</div><span class="st-text">${escHtml(st.text)}</span>`;
       sRow.querySelector(".sc").addEventListener("click", (e) => {
         e.stopPropagation();
         st.done = !st.done;
@@ -3503,6 +3635,7 @@ function renderCourses(){
   document.getElementById("m-total").textContent = total;
   document.getElementById("m-pending").textContent = total - done - missedCount;
   document.getElementById("m-done").textContent = done;
+  renderSemesterHistory();
 }
 
 /* ============================================================
@@ -3963,6 +4096,7 @@ function renderSettings(){
   document.getElementById("set-vibrate").classList.toggle("on", data.vibrate);
   document.getElementById("set-notify").classList.toggle("on", data.notify);
   document.getElementById("set-light").classList.toggle("on", !!data.lightMode);
+  document.getElementById("set-class-notif").classList.toggle("on", data.classReminders !== false);
   setSeg("set-fontscale", String(data.fontScale || 1));
   setSeg("set-notif-lead", String(data.notifLeadMinutes != null ? data.notifLeadMinutes : 15));
   refreshBackupReminder();
@@ -3991,6 +4125,7 @@ document.getElementById("settings-close").addEventListener("click", () => docume
 document.getElementById("settings-modal").addEventListener("click", (e) => { if (e.target.id === "settings-modal") e.currentTarget.classList.remove("show"); });
 
 document.getElementById("set-mute").addEventListener("click", function(){ data.muted = !data.muted; saveData(); renderSettings(); });
+document.getElementById("set-class-notif").addEventListener("click", function(){ data.classReminders = data.classReminders === false; saveData(); renderSettings(); });
 document.getElementById("set-vibrate").addEventListener("click", function(){ data.vibrate = !data.vibrate; saveData(); renderSettings(); });
 document.getElementById("set-notify").addEventListener("click", function(){
   if (!data.notify && "Notification" in window && Notification.permission !== "granted"){
@@ -4112,6 +4247,7 @@ document.getElementById("import-file").addEventListener("change", (e) => {
         data.dailyQuest = Object.assign(base.dailyQuest, parsed.dailyQuest || {});
         data.weeklyQuest = Object.assign(base.weeklyQuest, parsed.weeklyQuest || {});
         data.achievements = parsed.achievements || {};
+        data.semesters = Array.isArray(parsed.semesters) ? parsed.semesters : [];
         data.finance = Object.assign(defaultFinance, parsed.finance || {});
         if (!Array.isArray(data.finance.incomeCategories) || !data.finance.incomeCategories.length){
           data.finance.incomeCategories = defaultData().finance.incomeCategories;
@@ -4193,7 +4329,7 @@ function renderStats(){
     const row = document.createElement("div");
     row.className = "course-stat-row";
     const pct = Math.round((r.count / maxCourseCount) * 100);
-    row.innerHTML = `<div class="csr-top"><span>${r.name}</span><span>${r.count}</span></div><div class="csr-bar"><div class="csr-fill" style="width:${pct}%;background:${r.color}"></div></div>`;
+    row.innerHTML = `<div class="csr-top"><span>${escHtml(r.name)}</span><span>${r.count}</span></div><div class="csr-bar"><div class="csr-fill" style="width:${pct}%;background:${r.color}"></div></div>`;
     wrap.appendChild(row);
   });
 }
@@ -4216,7 +4352,7 @@ function renderHistoryModal(){
     row.className = "hist-item";
     const d = new Date(h.at);
     const timeStr = d.toLocaleDateString("es-MX", { day: "2-digit", month: "short" }) + " · " + d.toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" });
-    row.innerHTML = `<div style="flex:1;">${h.label}<div class="htime">${timeStr}</div></div><div class="hxp">+${h.xp} XP</div>`;
+    row.innerHTML = `<div style="flex:1;">${escHtml(h.label)}<div class="htime">${timeStr}</div></div><div class="hxp">+${h.xp} XP</div>`;
     wrap.appendChild(row);
   });
 }
@@ -4246,11 +4382,11 @@ function runSearch(query){
     if (ev.title.toLowerCase().includes(q)) results.push({ text: ev.title, sub: "Evento · " + ev.date, color: "#34D6C4", open: () => openEventModal(ev) });
   });
 
-  if (!results.length){ wrap.innerHTML = `<div class="empty-note">Sin resultados para "${query}".</div>`; return; }
+  if (!results.length){ wrap.innerHTML = `<div class="empty-note">Sin resultados para "${escHtml(query)}".</div>`; return; }
   results.forEach(r => {
     const row = document.createElement("div");
     row.className = "search-result";
-    row.innerHTML = `<span class="dot" style="background:${r.color}"></span><div class="srtext">${r.text}<div class="srsub">${r.sub}</div></div>`;
+    row.innerHTML = `<span class="dot" style="background:${r.color}"></span><div class="srtext">${escHtml(r.text)}<div class="srsub">${escHtml(r.sub)}</div></div>`;
     row.addEventListener("click", () => { document.getElementById("search-modal").classList.remove("show"); r.open(); });
     wrap.appendChild(row);
   });
@@ -4430,7 +4566,43 @@ function renderHoyGroup(container, title, items){
   });
 }
 
+// Materias que tienen clase en ese día (según los días y hora guardados en ✏️).
+function classesForDay(d){
+  const dow = d.getDay();
+  return COURSES
+    .map(course => ({ course, info: data.courseInfo[course.id] || {} }))
+    .filter(({ info }) => Array.isArray(info.days) && info.days.map(Number).includes(dow) && info.time)
+    .sort((a, b) => a.info.time.localeCompare(b.info.time));
+}
+
+function renderHoyClasses(){
+  const wrap = document.getElementById("hoy-classes");
+  wrap.innerHTML = "";
+  if (hoyRange === "week") return;
+  const now = new Date();
+  const classes = classesForDay(now);
+  if (!classes.length) return;
+  const h = document.createElement("div");
+  h.className = "hoy-group-title"; h.textContent = "Clases de hoy";
+  wrap.appendChild(h);
+  const nowHM = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+  classes.forEach(({ course, info }) => {
+    const row = document.createElement("div");
+    // se ve más tenue si la clase ya empezó hace más de 1 h
+    const [hh, mm] = info.time.split(":").map(Number);
+    const endHM = String(Math.min(hh + 1, 23)).padStart(2, "0") + ":" + String(mm).padStart(2, "0");
+    row.className = "class-row" + (endHM < nowHM ? " past" : "");
+    const place = info.modality === "linea" ? "💻 En línea"
+      : [info.aula ? "Aula " + info.aula : "", info.grupo ? "Grupo " + info.grupo : ""].filter(Boolean).join(" · ");
+    row.innerHTML = `<span class="dot" style="background:${course.color}"></span>
+      <div class="cname">${escHtml(course.name)}${place ? `<span class="cplace">${escHtml(place)}</span>` : ""}</div>
+      <div class="ctime">${escHtml(info.time)}</div>`;
+    wrap.appendChild(row);
+  });
+}
+
 function renderHoy(){
+  renderHoyClasses();
   if (hoyRange === "week") { renderHoyWeek(); return; }
   const today = todayStr();
 
@@ -4748,7 +4920,7 @@ function renderBalancePicker(){
     row.className = "bal-pick-row" + (selected ? " selected" : "");
     row.innerHTML = `
       <div class="bal-pick-check">${selected ? "✓" : ""}</div>
-      <div class="bal-pick-name">${acc.name} <span class="bal-pick-type">· ${typeLabel[acc.type]}</span></div>
+      <div class="bal-pick-name">${escHtml(acc.name)} <span class="bal-pick-type">· ${typeLabel[acc.type]}</span></div>
       <div class="bal-pick-amt">${acc.type === "credito" ? "-" + fmtMoney(amt) : fmtMoney(amt)}</div>
     `;
     row.addEventListener("click", () => {
@@ -4790,7 +4962,7 @@ function renderAccountCard(acc, typeLabel, typeColor){
   card.innerHTML = `
     <div class="fac-top">
       <div class="fac-dot" style="background:${typeColor[acc.type]};"></div>
-      <div class="fac-name">${acc.name}</div>
+      <div class="fac-name">${escHtml(acc.name)}</div>
       <div class="fac-type">${typeLabel[acc.type]}</div>
       <div class="fac-actions"><div class="fac-edit-btn course-edit-btn">✎</div></div>
     </div>
@@ -4861,8 +5033,8 @@ function buildTxItem(tx){
   item.innerHTML = `
     <div class="fin-tx-icon ${tx.type}">${icon[tx.type]}</div>
     <div class="fin-tx-body">
-      <div class="fin-tx-title">${title}</div>
-      <div class="fin-tx-sub">${sub}${tx.recurring ? " · 🔁 recurrente" : ""}</div>
+      <div class="fin-tx-title">${escHtml(title)}</div>
+      <div class="fin-tx-sub">${escHtml(sub)}${tx.recurring ? " · 🔁 recurrente" : ""}</div>
     </div>
     <div class="fin-tx-amount ${tx.type}">${sign}${fmtMoney(tx.amount)}</div>
     <div class="fin-tx-del">✕</div>
@@ -4931,7 +5103,7 @@ function renderFinanceResumen(){
       const cat = financeCategoryById(catId) || { name: "Otros", color: "#7C8AA8" };
       const pct = max ? (total / max) * 100 : 0;
       return `<div class="fin-cat-row">
-        <div class="fin-cat-top"><span class="cname"><span class="fin-cat-dot" style="background:${cat.color};"></span>${cat.name}</span><span>${fmtMoney(total)}</span></div>
+        <div class="fin-cat-top"><span class="cname"><span class="fin-cat-dot" style="background:${cat.color};"></span>${escHtml(cat.name)}</span><span>${fmtMoney(total)}</span></div>
         <div class="fin-cat-bar"><div class="fin-cat-fill" style="width:${pct}%; background:${cat.color};"></div></div>
       </div>`;
     }).join("");
@@ -4954,7 +5126,7 @@ function renderFinanceResumen(){
       const dotColor = u.kind === "pay" ? "var(--danger)" : "var(--xp)";
       return `<div class="fin-upcoming-item">
         <div class="fu-dot" style="background:${dotColor};"></div>
-        <div class="fu-body"><div class="fu-title">${u.label}</div><div class="fu-sub">${when} · ${u.date.getDate()} ${MONTH_NAMES[u.date.getMonth()]}</div></div>
+        <div class="fu-body"><div class="fu-title">${escHtml(u.label)}</div><div class="fu-sub">${when} · ${u.date.getDate()} ${MONTH_NAMES[u.date.getMonth()]}</div></div>
       </div>`;
     }).join("");
   }
@@ -5091,9 +5263,9 @@ function populateCategorySelect(type){
   const catSel = document.getElementById("tx-category");
   const current = catSel.value;
   if (type === "income"){
-    catSel.innerHTML = financeIncomeCategories().map(c => `<option value="${c.id}">${c.name}</option>`).join("") + `<option value="__new__">＋ Otra...</option>`;
+    catSel.innerHTML = financeIncomeCategories().map(c => `<option value="${c.id}">${escHtml(c.name)}</option>`).join("") + `<option value="__new__">＋ Otra...</option>`;
   } else {
-    catSel.innerHTML = financeCategories().map(c => `<option value="${c.id}">${c.name}</option>`).join("") + `<option value="__new__">＋ Nueva categoría...</option>`;
+    catSel.innerHTML = financeCategories().map(c => `<option value="${c.id}">${escHtml(c.name)}</option>`).join("") + `<option value="__new__">＋ Nueva categoría...</option>`;
   }
   const list = type === "income" ? financeIncomeCategories() : financeCategories();
   if (list.some(c => c.id === current)) catSel.value = current;
@@ -5104,11 +5276,11 @@ function populateAccountSelect(type){
   const cash = financeAccounts().filter(a => a.type !== "credito");
   const cards = financeAccounts().filter(a => a.type === "credito");
   if (type === "income"){
-    accSel.innerHTML = cash.map(a => `<option value="${a.id}">${a.name}</option>`).join("");
+    accSel.innerHTML = cash.map(a => `<option value="${a.id}">${escHtml(a.name)}</option>`).join("");
   } else {
     accSel.innerHTML =
-      (cash.length ? `<optgroup label="💵 Efectivo y débito">${cash.map(a => `<option value="${a.id}">${a.name}</option>`).join("")}</optgroup>` : "") +
-      (cards.length ? `<optgroup label="💳 Tarjetas de crédito">${cards.map(a => `<option value="${a.id}">${a.name}</option>`).join("")}</optgroup>` : "");
+      (cash.length ? `<optgroup label="💵 Efectivo y débito">${cash.map(a => `<option value="${a.id}">${escHtml(a.name)}</option>`).join("")}</optgroup>` : "") +
+      (cards.length ? `<optgroup label="💳 Tarjetas de crédito">${cards.map(a => `<option value="${a.id}">${escHtml(a.name)}</option>`).join("")}</optgroup>` : "");
   }
   const list = type === "income" ? cash : financeAccounts();
   if (list.some(a => a.id === current)) accSel.value = current;
@@ -5116,7 +5288,7 @@ function populateAccountSelect(type){
 function populateFinanceSelects(){
   const toSel = document.getElementById("tx-to-account");
   const cards = financeAccounts().filter(a => a.type === "credito");
-  toSel.innerHTML = cards.map(a => `<option value="${a.id}">${a.name}</option>`).join("");
+  toSel.innerHTML = cards.map(a => `<option value="${a.id}">${escHtml(a.name)}</option>`).join("");
   populateAccountSelect("expense");
   populateCategorySelect("expense");
 }
@@ -5216,7 +5388,7 @@ function renderCatManage(){
     row.className = "cat-manage-row";
     row.innerHTML = `
       <div class="cat-manage-dot" style="background:${cat.color};"></div>
-      <div class="cat-manage-name">${cat.name}</div>
+      <div class="cat-manage-name">${escHtml(cat.name)}</div>
       <div class="fac-edit-btn course-edit-btn" data-act="edit">✎</div>
       <div class="fac-edit-btn course-edit-btn" data-act="del">🗑️</div>
     `;
