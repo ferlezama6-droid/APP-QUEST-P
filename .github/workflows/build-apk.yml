@@ -6,6 +6,10 @@ on:
       - "**"
   workflow_dispatch: {}
 
+# Necesario para poder publicar en "Releases"
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -27,18 +31,69 @@ jobs:
       - name: Instalar dependencias (Capacitor)
         run: npm install
 
+      # La versión se cambia SOLO en android/app/build.gradle (versionName).
+      # Aquí se lee y se pone en la app y en el nombre del APK.
+      - name: Leer la versión
+        id: ver
+        run: |
+          V=$(grep -m1 'versionName' android/app/build.gradle | sed -E 's/.*"(.*)".*/\1/')
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          sed -i "s/__APP_VERSION__/$V/g" www/index.html
+          echo "Versión: $V"
+
       - name: Sincronizar el proyecto Android
         run: npx cap sync android
 
       - name: Dar permisos a gradlew
         run: chmod +x android/gradlew
 
-      - name: Compilar el APK (debug, sin firma, listo para instalar)
+      # Si existen los secretos KEYSTORE_BASE64 y KEYSTORE_PASSWORD se compila
+      # el APK "release" firmado siempre con la misma llave. Si no, se compila
+      # el de prueba (debug) como antes.
+      - name: Preparar la llave de firma
+        id: sign
+        env:
+          KS: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/questlog.p12"
+            echo "QL_KEYSTORE_FILE=$RUNNER_TEMP/questlog.p12" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No hay llave de firma (secreto KEYSTORE_BASE64). Se compila el APK debug."
+          fi
+
+      - name: Compilar el APK
         working-directory: android
-        run: ./gradlew assembleDebug --stacktrace
+        env:
+          QL_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          V="${{ steps.ver.outputs.version }}"
+          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+            ./gradlew assembleRelease --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk "../quest-log-v$V.apk"
+          else
+            ./gradlew assembleDebug --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk "../quest-log-v$V-debug.apk"
+          fi
 
       - name: Subir el APK generado
         uses: actions/upload-artifact@v4
         with:
-          name: quest-log-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: quest-log-v${{ steps.ver.outputs.version }}
+          path: quest-log-v*.apk
+
+      # Solo desde main: crea (o actualiza) la Release "vX.Y" con el APK.
+      - name: Publicar en Releases
+        if: github.ref == 'refs/heads/main' && steps.sign.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${{ steps.ver.outputs.version }}"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" quest-log-v*.apk --clobber
+          else
+            git log -1 --pretty=%B > notas.txt
+            gh release create "$TAG" quest-log-v*.apk --title "Quest Log $TAG" --notes-file notas.txt --target "$GITHUB_SHA"
+          fi
